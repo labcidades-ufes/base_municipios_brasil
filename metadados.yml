@@ -55,12 +55,12 @@ tabelas:
     camada: silver
     granularidade: um registro por município
     chave: [cod_ibge_7]
-    volume_aproximado: ~5.570 linhas
+    volume_aproximado: 5.571 linhas (DTB 2025)
   - caminho: gold/base_municipios_brasil/gold_municipios_<AAAAMMDD>.parquet
     camada: gold
     granularidade: um registro por município
     chave: [cod_ibge_7]
-    volume_aproximado: ~5.570 linhas
+    volume_aproximado: 5.571 linhas (DTB 2025)
 
 dicionario: docs/dicionario.md
 
