@@ -83,7 +83,7 @@ qualidade:                 # aplicadas no pré-processamento; falha => quit(stat
 
 dependencias:
   consome: []
-  consumida_por: []        # A DEFINIR: listar as bases que leem esta (ex.: base_enderecos_es) — [G-6.2]
+  consumida_por: [turismo_serra]    # confirmar se há outras (ex.: base_enderecos_es) — [G-6.2]
 
 retencao:
   bronze: A DEFINIR
@@ -117,3 +117,9 @@ historico:
       a sigla, derivada de cod_uf. O nome vai para a nova coluna nome_uf. A silver passa
       a ter colunas explícitas, sem as colunas extras da planilha. Consumidores que usavam
       sigla_uf como nome precisam ajustar — [G-14.1].
+  - data: 2026-12-02
+    tipo: incidente
+    descricao: >
+      O geoftp do IBGE derruba o handshake TLS vindo do OpenSSL do container
+      (SSL_ERROR_SYSCALL), confirmado com a rede estável; o mesmo ocorreu em
+      base_bairros_brasil. Download passa a usar http://.

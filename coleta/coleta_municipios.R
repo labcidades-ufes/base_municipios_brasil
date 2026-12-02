@@ -11,7 +11,9 @@ library(glue)
 source("utils.R")
 Sys.setlocale("LC_ALL", "C.UTF-8")
 
-BASE_DTB <- "https://geoftp.ibge.gov.br/organizacao_do_territorio/estrutura_territorial/divisao_territorial/"
+# http, não https: o geoftp do IBGE derruba o handshake TLS vindo do OpenSSL do
+# container (SSL_ERROR_SYSCALL), embora aceite o do Windows. Dado público.
+BASE_DTB <- "http://geoftp.ibge.gov.br/organizacao_do_territorio/estrutura_territorial/divisao_territorial/"
 
 # ------------------------------------------------------------------------------
 # 1. DESCOBERTA DINÂMICA DO ANO MAIS RECENTE
