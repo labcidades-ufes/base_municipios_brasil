@@ -1,8 +1,8 @@
 #!/usr/bin/env Rscript
 # ==============================================================================
-# COLETA — BASE MUNICÍPIOS
+# COLETA — BASE MUNICÍPIOS BRASIL
 # Detecta o DTB mais recente no FTP do IBGE, baixa, lê e salva bronze Parquet.
-# Saída: bronze/base_municipios/raw_municipios_YYYYMMDD.parquet
+# Saída: bronze/base_municipios_brasil/raw_municipios_YYYYMMDD.parquet
 # ==============================================================================
 library(httr2)
 library(readxl)
@@ -81,7 +81,7 @@ collect_data <- function() {
 save_to_minio_duckdb <- function(data) {
   tryCatch({
     timestamp <- format(Sys.time(), "%Y%m%d")
-    filepath  <- sprintf("bronze/base_municipios/raw_municipios_%s.parquet", timestamp)
+    filepath  <- sprintf("bronze/base_municipios_brasil/raw_municipios_%s.parquet", timestamp)
     write_parquet_to_minio(data, filepath)
     filepath
   }, error = function(e) {

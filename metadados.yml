@@ -1,0 +1,119 @@
+# metadados.yml — ficha da base
+# Governança: https://github.com/labcidades-ufes/datalake/wiki/Governanca-de-Dados
+# Modelo:     https://github.com/labcidades-ufes/datalake/wiki/Ficha-da-Base
+# Campos marcados "A DEFINIR" ou "confirmar" dependem do Curador.
+
+identificador: base_municipios_brasil
+descricao: >
+  Divisão Territorial Brasileira (DTB) mais recente publicada pelo IBGE: todos os
+  municípios do país com código IBGE de 7 dígitos, UF (código, sigla e nome) e regiões
+  geográficas intermediária e imediata. É a base de referência para validar e cruzar
+  códigos de município nas demais bases do Data Lake.
+
+curador:
+  nome: A DEFINIR          # igual ao owner da DAG — [G-4.1]
+  contato: A DEFINIR
+  designado_em: A DEFINIR
+
+estado: homologacao        # proposta | homologacao | producao | manutencao_reduzida | depreciada | descomissionada
+criticidade: relevante     # referência para outros domínios — [G-8.2]
+
+fonte:
+  origem: IBGE — Divisão Territorial Brasileira (DTB)
+  endereco: https://geoftp.ibge.gov.br/organizacao_do_territorio/estrutura_territorial/divisao_territorial/
+  forma_de_obtencao: download de portal (FTP do IBGE, DTB_<ano>.zip com planilha de municípios)
+  condicoes_de_uso: >
+    Dado público do IBGE; reprodução permitida com citação da fonte. Confirmar o termo
+    vigente do IBGE e registrar o link aqui.
+
+periodicidade:
+  fonte: anual (data de publicação variável)
+  coleta: "@monthly"       # igual ao schedule da DAG
+
+cobertura:
+  territorial: Brasil — 27 UFs, todos os municípios
+  temporal: DTB mais recente disponível (sem série histórica)
+
+classificacao:             # por tabela — [G-9.1]
+  - tabela: bronze/base_municipios_brasil/raw_municipios
+    nivel: publico
+    justificativa: Cópia de dado oficial aberto, sem dado pessoal.
+  - tabela: silver/base_municipios_brasil/silver_municipios
+    nivel: publico
+    justificativa: Base de referência territorial, sem dado pessoal.
+  - tabela: gold/base_municipios_brasil/gold_municipios
+    nivel: publico
+    justificativa: Base de referência territorial, sem dado pessoal.
+
+tabelas:
+  - caminho: bronze/base_municipios_brasil/raw_municipios_<AAAAMMDD>.parquet
+    camada: bronze
+    granularidade: uma linha por linha da planilha da DTB (inclui rodapé)
+    chave: []
+    volume_aproximado: ~5.570 linhas
+  - caminho: silver/base_municipios_brasil/silver_municipios_<AAAAMMDD>.parquet
+    camada: silver
+    granularidade: um registro por município
+    chave: [cod_ibge_7]
+    volume_aproximado: ~5.570 linhas
+  - caminho: gold/base_municipios_brasil/gold_municipios_<AAAAMMDD>.parquet
+    camada: gold
+    granularidade: um registro por município
+    chave: [cod_ibge_7]
+    volume_aproximado: ~5.570 linhas
+
+dicionario: docs/dicionario.md
+
+qualidade:                 # aplicadas no pré-processamento; falha => quit(status = 1) — [G-8.1]
+  - dimensao: completude
+    regra: as 27 UFs presentes
+    justificativa: A DTB cobre todo o território; UF ausente indica leitura errada da planilha.
+  - dimensao: completude
+    regra: linhas >= 5500
+    justificativa: O Brasil tem cerca de 5.570 municípios; abaixo de 5.500 indica planilha truncada ou skip errado no cabeçalho.
+  - dimensao: conformidade
+    regra: todo cod_uf com sigla no mapa SIGLA_POR_COD_UF
+    justificativa: Código de UF desconhecido indica mudança na fonte ou coluna lida errada.
+  - dimensao: conformidade
+    regra: cod_ibge_7 com 7 dígitos numéricos e prefixo igual ao cod_uf
+    justificativa: Estrutura do código IBGE de município.
+  - dimensao: unicidade
+    regra: cod_ibge_7 sem duplicata
+    justificativa: Chave declarada da silver e da gold.
+
+dependencias:
+  consome: []
+  consumida_por: []        # A DEFINIR: listar as bases que leem esta (ex.: base_enderecos_es) — [G-6.2]
+
+retencao:
+  bronze: A DEFINIR
+  silver: A DEFINIR
+  gold: todas as versões que sustentaram entrega
+  preservar: []
+
+consumidores:
+  interno: true
+  parceiros: []
+  publicado: false
+
+limitacoes_conhecidas: >
+  Retrata apenas a DTB mais recente: municípios extintos, criados ou renomeados em anos
+  anteriores não aparecem, e séries históricas que usem códigos antigos podem não casar.
+  A sigla da UF é derivada do código por tabela fixa; a criação de nova UF exige
+  atualizar o mapa no pré-processamento. Meso e microrregiões não são mantidas.
+
+historico:
+  - data: 2026-12-02
+    tipo: criacao
+    descricao: >
+      Ficha aberta. Prefixo de gravação alterado de base_municipios/ para
+      base_municipios_brasil/ e dag_id de base_municipios para base_municipios_brasil
+      ([G-6.3]). Schedule alterado de @daily para @monthly. Validações do
+      pré-processamento passam a interromper o pipeline ([G-8.1]).
+  - data: 2026-12-02
+    tipo: ruptura_de_contrato
+    descricao: >
+      sigla_uf trazia o nome da UF por extenso (coluna Nome_UF da DTB); passa a trazer
+      a sigla, derivada de cod_uf. O nome vai para a nova coluna nome_uf. A silver passa
+      a ter colunas explícitas, sem as colunas extras da planilha. Consumidores que usavam
+      sigla_uf como nome precisam ajustar — [G-14.1].

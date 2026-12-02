@@ -1,10 +1,10 @@
 #!/usr/bin/env Rscript
 # ==============================================================================
-# PROCESSAMENTO — BASE MUNICÍPIOS (Gold)
+# PROCESSAMENTO — BASE MUNICÍPIOS BRASIL (Gold)
 # Lê silver, aplica limpeza de texto e produz schema final.
-# Entrada:  silver/base_municipios/silver_municipios_YYYYMMDD.parquet
-# Saída:    gold/base_municipios/gold_municipios_YYYYMMDD.parquet
-# Schema:   cod_uf | sigla_uf | cod_municipio | cod_ibge_7 | nome_municipio |
+# Entrada:  silver/base_municipios_brasil/silver_municipios_YYYYMMDD.parquet
+# Saída:    gold/base_municipios_brasil/gold_municipios_YYYYMMDD.parquet
+# Schema:   cod_uf | sigla_uf | nome_uf | cod_municipio | cod_ibge_7 | nome_municipio |
 #           nome_municipio_original | cod/nome_regiao_intermediaria |
 #           cod/nome_regiao_imediata | ano_dtb
 # ==============================================================================
@@ -22,12 +22,9 @@ limpar_texto <- function(x) {
 read_silver <- function() {
   cat("[GOLD] Lendo silver...\n")
   tryCatch({
-    arquivos <- list_parquet_files_in_minio("silver/base_municipios/")
-    if (length(arquivos) == 0) stop("Nenhum arquivo silver encontrado.")
-    caminho <- sub(sprintf("^s3://%s/", Sys.getenv("MINIO_BUCKET", "airflow")), "",
-                   sort(arquivos, decreasing = TRUE)[1])
-    cat(glue("[GOLD] Lendo: {caminho}\n"))
-    read_parquet_from_minio(caminho)
+    dados <- read_latest_parquet_from_minio("silver/base_municipios_brasil/")
+    if (is.null(dados)) stop("Nenhum arquivo silver encontrado em silver/base_municipios_brasil/.")
+    dados
   }, error = function(e) {
     cat("[GOLD] Erro ao ler silver:", conditionMessage(e), "\n")
     quit(status = 1)
@@ -42,6 +39,7 @@ generate_products <- function(silver) {
       transmute(
         cod_uf                    = cod_uf,
         sigla_uf                  = sigla_uf,
+        nome_uf                   = nome_uf,
         cod_municipio             = cod_municipio,
         cod_ibge_7                = cod_ibge_7,
         nome_municipio            = limpar_texto(nome_municipio_original),
@@ -51,7 +49,8 @@ generate_products <- function(silver) {
         cod_regiao_imediata       = cod_regiao_imediata,
         nome_regiao_imediata      = limpar_texto(nome_regiao_imediata),
         ano_dtb                   = ano_dtb
-      )
+      ) |>
+      arrange(cod_ibge_7)
   }, error = function(e) {
     cat("[GOLD] Erro na transformação:", conditionMessage(e), "\n")
     quit(status = 1)
@@ -60,7 +59,7 @@ generate_products <- function(silver) {
 
 save_gold <- function(data) {
   tryCatch({
-    filepath <- sprintf("gold/base_municipios/gold_municipios_%s.parquet", format(Sys.time(), "%Y%m%d"))
+    filepath <- sprintf("gold/base_municipios_brasil/gold_municipios_%s.parquet", format(Sys.time(), "%Y%m%d"))
     write_parquet_to_minio(data, filepath)
     cat("[GOLD] Salvo em:", filepath, "\n")
     filepath

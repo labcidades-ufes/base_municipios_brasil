@@ -1,9 +1,11 @@
 #!/usr/bin/env Rscript
 # ==============================================================================
-# PRÉ-PROCESSAMENTO — BASE MUNICÍPIOS (Silver)
-# Lê bronze, renomeia colunas, valida cod_ibge_7, detecta duplicatas e UFs.
-# Entrada:  bronze/base_municipios/raw_municipios_YYYYMMDD.parquet
-# Saída:    silver/base_municipios/silver_municipios_YYYYMMDD.parquet
+# PRÉ-PROCESSAMENTO — BASE MUNICÍPIOS BRASIL (Silver)
+# Lê bronze, padroniza o schema e aplica o portão de qualidade da silver.
+# Qualquer verificação que falhe encerra com quit(status = 1) — [G-8.1].
+# Limiares declarados em metadados.yml (qualidade) — [G-8.2].
+# Entrada:  bronze/base_municipios_brasil/raw_municipios_YYYYMMDD.parquet
+# Saída:    silver/base_municipios_brasil/silver_municipios_YYYYMMDD.parquet
 # ==============================================================================
 library(dplyr)
 library(stringr)
@@ -11,18 +13,27 @@ library(glue)
 source("utils.R")
 Sys.setlocale("LC_ALL", "C.UTF-8")
 
+# Sigla da UF a partir do código IBGE da UF. A planilha do DTB só traz o nome do
+# estado (coluna Nome_UF), então a sigla vem deste mapa.
+SIGLA_POR_COD_UF <- c(
+  "11" = "RO", "12" = "AC", "13" = "AM", "14" = "RR", "15" = "PA", "16" = "AP",
+  "17" = "TO", "21" = "MA", "22" = "PI", "23" = "CE", "24" = "RN", "25" = "PB",
+  "26" = "PE", "27" = "AL", "28" = "SE", "29" = "BA", "31" = "MG", "32" = "ES",
+  "33" = "RJ", "35" = "SP", "41" = "PR", "42" = "SC", "43" = "RS", "50" = "MS",
+  "51" = "MT", "52" = "GO", "53" = "DF"
+)
+
+MIN_MUNICIPIOS <- 5500   # Brasil tem ~5.570 municípios; ver metadados.yml
+
 # ------------------------------------------------------------------------------
 # 1. LEITURA DO BRONZE
 # ------------------------------------------------------------------------------
 read_from_minio_duckdb <- function() {
   cat("[PRE_PROCESSAMENTO] Lendo bronze...\n")
   tryCatch({
-    arquivos <- list_parquet_files_in_minio("bronze/base_municipios/")
-    if (length(arquivos) == 0) stop("Nenhum arquivo bronze encontrado.")
-    caminho <- sub(sprintf("^s3://%s/", Sys.getenv("MINIO_BUCKET", "airflow")), "",
-                   sort(arquivos, decreasing = TRUE)[1])
-    cat(glue("[PRE_PROCESSAMENTO] Lendo: {caminho}\n"))
-    read_parquet_from_minio(caminho)
+    dados <- read_latest_parquet_from_minio("bronze/base_municipios_brasil/")
+    if (is.null(dados)) stop("Nenhum arquivo bronze encontrado em bronze/base_municipios_brasil/.")
+    dados
   }, error = function(e) {
     cat("[PRE_PROCESSAMENTO] Erro ao ler bronze:", conditionMessage(e), "\n")
     quit(status = 1)
@@ -30,73 +41,35 @@ read_from_minio_duckdb <- function() {
 }
 
 # ------------------------------------------------------------------------------
-# 2. PRÉ-PROCESSAMENTO + VALIDAÇÕES
+# 2. PADRONIZAÇÃO
 # ------------------------------------------------------------------------------
 process_data <- function(data) {
   tryCatch({
-    cat(glue("[PRE_PROCESSAMENTO] {nrow(data)} municípios recebidos do bronze.\n"))
+    cat(glue("[PRE_PROCESSAMENTO] {nrow(data)} linhas recebidas do bronze.\n"))
 
-    # Renomeação e normalização
+    # Colunas explícitas: a silver tem esquema estável, independente de colunas
+    # extras que a planilha do DTB traga em cada ano. Coluna ausente aqui =
+    # mudança de layout da fonte — §8.3.
     registros <- as_tibble(data) |>
-      rename(
+      transmute(
         cod_uf                    = UF,
-        sigla_uf                  = Nome_UF,
+        nome_uf                   = Nome_UF,
         cod_municipio             = `Município`,
         cod_ibge_7                = `Código Município Completo`,
         nome_municipio_original   = `Nome_Município`,
         cod_regiao_intermediaria  = `Região Geográfica Intermediária`,
         nome_regiao_intermediaria = `Nome Região Geográfica Intermediária`,
         cod_regiao_imediata       = `Região Geográfica Imediata`,
-        nome_regiao_imediata      = `Nome Região Geográfica Imediata`
+        nome_regiao_imediata      = `Nome Região Geográfica Imediata`,
+        ano_dtb                   = ano_dtb,
+        data_coleta               = data_coleta
       ) |>
+      mutate(across(everything(), ~ dplyr::na_if(trimws(as.character(.x)), ""))) |>
+      # Remove linhas de rodapé/nota da planilha (sem código de município)
       filter(!is.na(cod_ibge_7), !is.na(cod_municipio)) |>
-      mutate(across(everything(), ~ dplyr::na_if(trimws(as.character(.x)), "")))
+      mutate(sigla_uf = unname(SIGLA_POR_COD_UF[cod_uf]), .after = nome_uf)
 
-    # --- Validação 1: cod_ibge_7 deve ter exatamente 7 dígitos ---
-    invalidos_ibge7 <- registros |>
-      filter(!str_detect(cod_ibge_7, "^\\d{7}$"))
-
-    if (nrow(invalidos_ibge7) > 0) {
-      cat(glue("[PRE_PROCESSAMENTO] AVISO: {nrow(invalidos_ibge7)} municípios com cod_ibge_7 inválido:\n"))
-      print(invalidos_ibge7 |> select(cod_ibge_7, nome_municipio_original, sigla_uf) |> head(10))
-    } else {
-      cat("[PRE_PROCESSAMENTO] Validação cod_ibge_7 (7 dígitos): OK\n")
-    }
-
-    # --- Validação 2: Duplicatas por cod_ibge_7 ---
-    duplicatas <- registros |>
-      group_by(cod_ibge_7) |>
-      filter(n() > 1) |>
-      ungroup()
-
-    if (nrow(duplicatas) > 0) {
-      cat(glue("[PRE_PROCESSAMENTO] AVISO: {nrow(duplicatas)} registros duplicados por cod_ibge_7:\n"))
-      print(duplicatas |> select(cod_ibge_7, nome_municipio_original, sigla_uf) |> head(10))
-    } else {
-      cat("[PRE_PROCESSAMENTO] Validação de duplicatas: OK\n")
-    }
-
-    # --- Validação 3: Contagem de UFs ---
-    n_ufs <- n_distinct(registros$sigla_uf)
-    if (n_ufs < 27) {
-      cat(glue("[PRE_PROCESSAMENTO] AVISO: apenas {n_ufs}/27 UFs encontradas.\n"))
-      ufs_presentes <- sort(unique(registros$sigla_uf))
-      ufs_todas     <- c("AC","AL","AM","AP","BA","CE","DF","ES","GO","MA","MG",
-                         "MS","MT","PA","PB","PE","PI","PR","RJ","RN","RO","RR",
-                         "RS","SC","SE","SP","TO")
-      cat(glue("[PRE_PROCESSAMENTO] UFs ausentes: {paste(setdiff(ufs_todas, ufs_presentes), collapse=', ')}\n"))
-    } else {
-      cat(glue("[PRE_PROCESSAMENTO] Validação de UFs: {n_ufs}/27 OK\n"))
-    }
-
-    # --- Validação 4: Contagem esperada de municípios (~5570) ---
-    n_mun <- nrow(registros)
-    if (n_mun < 5500) {
-      cat(glue("[PRE_PROCESSAMENTO] AVISO: apenas {n_mun} municípios (esperado ~5570).\n"))
-    } else {
-      cat(glue("[PRE_PROCESSAMENTO] Contagem de municípios: {n_mun} OK\n"))
-    }
-
+    cat(glue("[PRE_PROCESSAMENTO] {nrow(data) - nrow(registros)} linhas sem código descartadas (rodapé da planilha).\n"))
     registros
   }, error = function(e) {
     cat("[PRE_PROCESSAMENTO] Erro:", conditionMessage(e), "\n")
@@ -105,11 +78,66 @@ process_data <- function(data) {
 }
 
 # ------------------------------------------------------------------------------
-# 3. SALVAR SILVER
+# 3. PORTÃO DE QUALIDADE (silver)
+# ------------------------------------------------------------------------------
+validate_data <- function(registros) {
+  falhas <- character(0)
+
+  # Conformidade: todo cod_uf tem sigla mapeada
+  sem_sigla <- sort(unique(registros$cod_uf[is.na(registros$sigla_uf)]))
+  if (length(sem_sigla) > 0) {
+    falhas <- c(falhas, glue("cod_uf sem sigla mapeada: {paste(sem_sigla, collapse = ', ')}"))
+  }
+
+  # Completude: as 27 UFs presentes
+  ufs_faltando <- setdiff(unname(SIGLA_POR_COD_UF), unique(registros$sigla_uf))
+  if (length(ufs_faltando) > 0) {
+    falhas <- c(falhas, glue("UFs ausentes: {paste(ufs_faltando, collapse = ', ')}"))
+  }
+
+  # Completude: volume mínimo de municípios
+  if (nrow(registros) < MIN_MUNICIPIOS) {
+    falhas <- c(falhas, glue("apenas {nrow(registros)} municípios (mínimo {MIN_MUNICIPIOS})"))
+  }
+
+  # Conformidade: cod_ibge_7 com 7 dígitos
+  invalidos <- registros |> filter(!str_detect(cod_ibge_7, "^[0-9]{7}$"))
+  if (nrow(invalidos) > 0) {
+    falhas <- c(falhas, glue("{nrow(invalidos)} cod_ibge_7 fora do padrão de 7 dígitos"))
+    print(invalidos |> select(cod_ibge_7, nome_municipio_original, sigla_uf) |> head(10))
+  }
+
+  # Conformidade: os 2 primeiros dígitos do cod_ibge_7 são o cod_uf
+  incoerentes <- registros |> filter(substr(cod_ibge_7, 1, 2) != cod_uf)
+  if (nrow(incoerentes) > 0) {
+    falhas <- c(falhas, glue("{nrow(incoerentes)} cod_ibge_7 incoerentes com cod_uf"))
+    print(incoerentes |> select(cod_uf, cod_ibge_7, nome_municipio_original) |> head(10))
+  }
+
+  # Unicidade: cod_ibge_7 é a chave declarada
+  duplicatas <- registros |> count(cod_ibge_7) |> filter(n > 1)
+  if (nrow(duplicatas) > 0) {
+    falhas <- c(falhas, glue("{nrow(duplicatas)} cod_ibge_7 duplicados"))
+    print(head(duplicatas, 10))
+  }
+
+  if (length(falhas) > 0) {
+    cat("[PRE_PROCESSAMENTO] Portão de qualidade REPROVADO:\n")
+    cat(paste0("  - ", falhas, "\n"), sep = "")
+    quit(status = 1)
+  }
+
+  cat(glue("[PRE_PROCESSAMENTO] Portão de qualidade OK: {nrow(registros)} municípios | ",
+           "{n_distinct(registros$sigla_uf)}/27 UFs\n"))
+  invisible(registros)
+}
+
+# ------------------------------------------------------------------------------
+# 4. SALVAR SILVER
 # ------------------------------------------------------------------------------
 save_to_minio_duckdb <- function(data) {
   tryCatch({
-    filepath <- sprintf("silver/base_municipios/silver_municipios_%s.parquet", format(Sys.time(), "%Y%m%d"))
+    filepath <- sprintf("silver/base_municipios_brasil/silver_municipios_%s.parquet", format(Sys.time(), "%Y%m%d"))
     cat(glue("[PRE_PROCESSAMENTO] Salvando em: {filepath}\n"))
     write_parquet_to_minio(data, filepath)
     filepath
@@ -121,5 +149,6 @@ save_to_minio_duckdb <- function(data) {
 
 bronze <- read_from_minio_duckdb()
 silver <- process_data(bronze)
+validate_data(silver)
 saida  <- save_to_minio_duckdb(silver)
 cat("[PRE_PROCESSAMENTO] Finalizado:", saida, "\n")

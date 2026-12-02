@@ -1,57 +1,77 @@
-## DAG Template
+# base_municipios_brasil
 
-Pipeline de coleta e padronização da Divisão Territorial Brasileira (DTB) mais recente, publicada pelo IBGE. Produz a base oficial de municípios brasileiros com código IBGE de 7 dígitos e hierarquia regional completa.
+Pipeline de coleta e padronização da Divisão Territorial Brasileira (DTB) mais recente,
+publicada pelo IBGE. Produz a base oficial de municípios brasileiros com código IBGE de
+7 dígitos, UF e regiões geográficas intermediária e imediata.
 
-## Estrutura do projeto
+Submódulo do [Data Lake do Lab Cidades UFES](https://github.com/labcidades-ufes/datalake),
+montado em `dags/base_municipios_brasil/`. Instalação, build e convenções estão na
+[Wiki do Data Lake](https://github.com/labcidades-ufes/datalake/wiki).
 
-- `coleta/`: detecta o DTB mais recente disponível no FTP do IBGE, baixa o arquivo ZIP, extrai o XLS interno e salva na camada bronze.
-- `pre_processamento/`: renomeia colunas para schema padrão, valida `cod_ibge_7`, detecta duplicatas e verifica contagem de UFs para a camada silver.
-- `processamento/`: aplica limpeza de texto e produz o schema final para a camada gold.
-- `utils.R`: funções compartilhadas para leitura/escrita de dados no MinIO via DuckDB.
-- `base_municipios_brasil.py`: DAG do Airflow orquestrando as três etapas via DockerOperator.
+| | |
+| --- | --- |
+| **Ficha da base** | [`metadados.yml`](metadados.yml): curador, estado, classificação, regras de qualidade, dependências e limitações |
+| **Dicionário de dados** | [`docs/dicionario.md`](docs/dicionario.md) |
+| **DAG** | `base_municipios_brasil` |
+| **Estado** | homologação |
+| **Classificação** | pública (todas as camadas) |
 
-## Fluxo base do pipeline
+## Estrutura
 
-1. Coleta: FTP IBGE (DTB) → bronze
-2. Pré-processamento: bronze → silver
-3. Processamento: silver → gold
+```
+base_municipios_brasil/
+├── base_municipios_brasil.py       # DAG do Airflow
+├── metadados.yml                   # ficha da base (Governança §7.1)
+├── docs/dicionario.md              # dicionário silver e gold (Governança §7.2)
+├── coleta/                         # FTP do IBGE → bronze
+│   ├── Dockerfile
+│   └── coleta_municipios.R
+├── pre_processamento/              # bronze → silver + portão de qualidade
+│   ├── Dockerfile
+│   └── pre_processamento_municipios.R
+└── processamento/                  # silver → gold
+    ├── Dockerfile
+    └── processamento_municipios.R
+```
 
-## Convenção de camadas
+As imagens geradas pelo `make build-dags` são `base_municipios_brasil-coleta`,
+`base_municipios_brasil-pre_processamento` e `base_municipios_brasil-processamento`,
+todas derivadas de `utils-r_duckdb` (ver [Sistema de Build](https://github.com/labcidades-ufes/datalake/wiki/Sistema-de-Build)).
 
-- Bronze: planilha XLS do DTB bruta, com todas as colunas originais e metadados de coleta (`ano_dtb`, `data_coleta`)
-- Silver: colunas renomeadas para schema padrão, tipos normalizados e validações aplicadas
-- Gold: schema final com texto padronizado em maiúsculas sem acento e grafia original preservada
+## Fluxo e saídas
 
-## Fonte oficial
+| Etapa | Task | Saída no MinIO |
+| --- | --- | --- |
+| Coleta | `coleta_base_municipios_brasil` | `bronze/base_municipios_brasil/raw_municipios_<AAAAMMDD>.parquet` |
+| Pré-processamento | `pre_processamento_base_municipios_brasil` | `silver/base_municipios_brasil/silver_municipios_<AAAAMMDD>.parquet` |
+| Processamento | `processamento_base_municipios_brasil` | `gold/base_municipios_brasil/gold_municipios_<AAAAMMDD>.parquet` |
 
-| Recurso | URL |
-|---|---|
-| FTP DTB | https://geoftp.ibge.gov.br/organizacao_do_territorio/estrutura_territorial/divisao_territorial/ |
+- **Bronze**: planilha de municípios da DTB, com todas as colunas originais como texto e
+  metadados de coleta (`ano_dtb`, `data_coleta`).
+- **Silver**: colunas explícitas no schema padrão, `sigla_uf` derivada de `cod_uf`, linhas
+  de rodapé removidas e portão de qualidade aplicado.
+- **Gold**: nomes padronizados em maiúsculas sem acento, grafia original preservada,
+  ordenada por `cod_ibge_7`.
 
 ## Detecção automática de versão
 
-O script de coleta testa anos em ordem decrescente via HEAD request no FTP do IBGE e baixa automaticamente o DTB mais recente encontrado. Não é necessário atualizar URLs manualmente quando o IBGE publicar uma nova divisão territorial.
+A coleta testa, do ano corrente para trás (janela de 6 anos), a existência de
+`DTB_<ano>.zip` por requisição HEAD no FTP do IBGE e baixa o mais recente. Não é preciso
+atualizar URLs quando o IBGE publica uma nova DTB.
 
-## Validações aplicadas no pré-processamento
+## Portão de qualidade
 
-- `cod_ibge_7` com exatamente 7 dígitos numéricos
-- Ausência de municípios duplicados por `cod_ibge_7`
-- Contagem de UFs (esperado: 27)
-- Contagem de municípios (esperado: ~5.570)
-- Log detalhado de qualquer divergência sem interrupção do pipeline
+O pré-processamento interrompe a DAG (`quit(status = 1)`) se qualquer verificação falhar,
+conforme `[G-8.1]`. As regras e suas justificativas estão em `metadados.yml` → `qualidade`:
+27 UFs presentes, pelo menos 5.500 municípios, todo `cod_uf` com sigla mapeada,
+`cod_ibge_7` com 7 dígitos e prefixo igual ao `cod_uf`, e `cod_ibge_7` único.
 
-## Schema gold
+## Sigla da UF
 
-```
-cod_uf                    — código numérico da UF (ex: "32")
-sigla_uf                  — sigla da UF (ex: "ES")
-cod_municipio             — código do município sem UF (ex: "05200")
-cod_ibge_7                — código IBGE completo de 7 dígitos (ex: "3205200")
-nome_municipio            — nome em maiúsculas sem acento (uso em joins)
-nome_municipio_original   — nome exato conforme publicado pelo IBGE
-cod_regiao_intermediaria  — código da região geográfica intermediária
-nome_regiao_intermediaria — nome da região intermediária padronizado
-cod_regiao_imediata       — código da região geográfica imediata
-nome_regiao_imediata      — nome da região imediata padronizado
-ano_dtb                   — ano da divisão territorial utilizada
-```
+A planilha da DTB traz o código e o **nome** da UF, mas não a sigla. A `sigla_uf` é
+derivada de `cod_uf` por uma tabela fixa no pré-processamento (`SIGLA_POR_COD_UF`), e o
+nome por extenso fica em `nome_uf`.
+
+## Fonte oficial
+
+[FTP DTB — IBGE](https://geoftp.ibge.gov.br/organizacao_do_territorio/estrutura_territorial/divisao_territorial/)
