@@ -21,7 +21,7 @@ criticidade: relevante     # referência para outros domínios — [G-8.2]
 fonte:
   origem: IBGE — Divisão Territorial Brasileira (DTB)
   endereco: https://geoftp.ibge.gov.br/organizacao_do_territorio/estrutura_territorial/divisao_territorial/
-  forma_de_obtencao: download de portal (FTP do IBGE, DTB_<ano>.zip com planilha de municípios)
+  forma_de_obtencao: download de portal (geoftp do IBGE via HTTP, DTB_<ano>.zip com planilha de municípios)
   condicoes_de_uso: >
     Dado público do IBGE; reprodução permitida com citação da fonte. Confirmar o termo
     vigente do IBGE e registrar o link aqui.

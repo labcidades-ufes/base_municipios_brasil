@@ -23,7 +23,7 @@ base_municipios_brasil/
 ├── base_municipios_brasil.py       # DAG do Airflow
 ├── metadados.yml                   # ficha da base (Governança §7.1)
 ├── docs/dicionario.md              # dicionário silver e gold (Governança §7.2)
-├── coleta/                         # FTP do IBGE → bronze
+├── coleta/                         # geoftp do IBGE (HTTP) → bronze
 │   ├── Dockerfile
 │   └── coleta_municipios.R
 ├── pre_processamento/              # bronze → silver + portão de qualidade
@@ -56,7 +56,7 @@ todas derivadas de `utils-r_duckdb` (ver [Sistema de Build](https://github.com/l
 ## Detecção automática de versão
 
 A coleta testa, do ano corrente para trás (janela de 6 anos), a existência de
-`DTB_<ano>.zip` por requisição HEAD no FTP do IBGE e baixa o mais recente. Não é preciso
+`DTB_<ano>.zip` por requisição HEAD no geoftp do IBGE (HTTP) e baixa o mais recente. Não é preciso
 atualizar URLs quando o IBGE publica uma nova DTB.
 
 ## Portão de qualidade

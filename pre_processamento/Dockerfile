@@ -1,11 +1,10 @@
-# 1. Usa a base que você acabou de buildar com sucesso
 # Base do R (dags/utils/r_duckdb). O Makefile sobrescreve via --build-arg.
 ARG BASE_IMAGE=utils-r_duckdb:4.6.1-1
 FROM ${BASE_IMAGE}
 
 # 2. Instala os pacotes R necessários para o pré-processamento
 # O dplyr e stringr renomeiam colunas e validam cod_ibge_7
-RUN R -q -e "pkgs <- c('dplyr','readr','glue','stringr'); \
+RUN R -q -e "pkgs <- c('dplyr','glue','stringr'); \
              install.packages(pkgs); \
              stopifnot(all(pkgs %in% rownames(installed.packages())))"
 

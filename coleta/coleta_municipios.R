@@ -6,7 +6,6 @@
 # ==============================================================================
 library(httr2)
 library(readxl)
-library(dplyr)
 library(glue)
 source("utils.R")
 Sys.setlocale("LC_ALL", "C.UTF-8")
